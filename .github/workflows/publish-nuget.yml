@@ -1,0 +1,60 @@
+name: Publish NuGet Package
+
+on:
+  release:
+    types: [ published ]
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Optional Git tag to check out and publish (e.g. v1.3.0)"
+        required: false
+        default: "v1.3.0"
+        type: string
+
+jobs:
+  publish:
+    name: Pack and Publish to NuGet.org
+    runs-on: ubuntu-latest
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.version_tag || github.event.release.tag_name }}
+          fetch-depth: 0
+
+      - name: Setup .NET 8 and .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+
+      - name: Restore dependencies
+        run: dotnet restore
+
+      - name: Build (Release)
+        run: dotnet build --configuration Release --no-restore
+
+      - name: Run unit tests (net8.0 & net9.0)
+        run: dotnet test --configuration Release --no-build --verbosity normal
+
+      - name: Pack NuGet package
+        run: dotnet pack src/EComponent.Cel.QueryEngine/EComponent.Cel.QueryEngine.csproj --configuration Release --no-build --output ./nupkgs
+
+      - name: Authenticate to NuGet.org via Trusted Publishing (OIDC)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: rogeriowagner
+
+      - name: Push package to NuGet.org
+        run: |
+          dotnet nuget push ./nupkgs/*.nupkg \
+            --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
